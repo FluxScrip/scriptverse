@@ -1,0 +1,455 @@
+import React, { useEffect, useState } from "react";
+
+// rscripts-starter-react.jsx
+// Single-file React starter for a script marketplace demo.
+// How to use:
+// 1) Create a new Vite/CRA React project.
+// 2) Replace src/App.jsx with this file, or import this component into your app.
+// 3) (Optional) Install Tailwind or remove className Tailwind utilities.
+// 4) Run the app. Admin password: "admin123" (for demo only).
+
+// Features included in this demo:
+// - Admin-only upload (client-side, localStorage) - only one admin account
+// - Script list & script detail pages (each script has its own page)
+// - Tags, title, description, thumbnail, file URL stored locally
+// - Unlock modal that simulates AdSteera ad flow (uses a simulated ad impression callback)
+// - Download link revealed after simulated ad impression
+// - Simple analytics counters stored in localStorage (views, downloads, ad impressions)
+
+// IMPORTANT: This is a demo/prototype. For production you must replace localStorage with
+// a real backend, secure authentication, signed download links, CDN for files and thumbnails,
+// integrate the real AdSteera SDK per their docs, and harden security.
+
+const ADMIN_PASSWORD = "admin123"; // demo only
+
+function useLocalStorageState(key, initial) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : initial;
+    } catch (e) {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem(key, JSON.stringify(state));
+  }, [key, state]);
+  return [state, setState];
+}
+
+function App() {
+  const [user, setUser] = useLocalStorageState("rs_user", { role: "guest" });
+  const [scripts, setScripts] = useLocalStorageState("rs_scripts", sampleScripts());
+  const [route, setRoute] = useState({ name: "home", payload: null });
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    // simple router via hash
+    const handleHash = () => {
+      const h = location.hash.replace(/^#/, "");
+      if (!h) return setRoute({ name: "home" });
+      if (h.startsWith("script:")) {
+        const slug = h.split(":")[1];
+        setRoute({ name: "script", payload: slug });
+      } else if (h === "upload") setRoute({ name: "upload" });
+      else if (h === "admin") setRoute({ name: "admin" });
+      else setRoute({ name: "home" });
+    };
+    window.addEventListener("hashchange", handleHash);
+    handleHash();
+    return () => window.removeEventListener("hashchange", handleHash);
+  }, []);
+
+  const go = (r) => {
+    if (r === "home") location.hash = "";
+    else if (r === "upload") location.hash = "upload";
+    else if (r === "admin") location.hash = "admin";
+    else if (r.name === "script") location.hash = `script:${r.payload}`;
+  };
+
+  const filtered = scripts.filter((s) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.title.toLowerCase().includes(q) ||
+      s.shortDesc.toLowerCase().includes(q) ||
+      s.tags.join(" ").toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="min-h-screen bg-gray-100 text-gray-900">
+      <Header
+        onLogin={(u) => setUser(u)}
+        user={user}
+        onGo={go}
+        scriptsCount={scripts.length}
+        setQuery={setQuery}
+      />
+      <main className="p-4 max-w-5xl mx-auto">
+        {route.name === "home" && (
+          <Home
+            scripts={filtered}
+            onOpen={(slug) => go({ name: "script", payload: slug })}
+            onGo={go}
+          />
+        )}
+        {route.name === "script" && (
+          <ScriptPage
+            slug={route.payload}
+            scripts={scripts}
+            updateScripts={setScripts}
+          />
+        )}
+        {route.name === "upload" && (
+          <UploadPage
+            isAdmin={user.role === "admin"}
+            onCreate={(s) => setScripts([s, ...scripts])}
+          />
+        )}
+        {route.name === "admin" && (
+          <AdminPanel
+            isAdmin={user.role === "admin"}
+            onExport={() => alert(JSON.stringify(scripts, null, 2))}
+            onClear={() => {
+              if (confirm("Clear all scripts from local demo?")) setScripts([]);
+            }}
+          />
+        )}
+      </main>
+      <footer className="p-4 text-sm text-center text-gray-600">
+        Demo | Admin login: <code>admin123</code> — replace with real auth and backend for production.
+      </footer>
+    </div>
+  );
+}
+
+function Header({ onLogin, user, onGo, scriptsCount, setQuery }) {
+  const [showLogin, setShowLogin] = useState(false);
+  return (
+    <header className="bg-white shadow">
+      <div className="max-w-5xl mx-auto p-4 flex items-center gap-4">
+        <div className="flex-1">
+          <a href="#" onClick={(e) => { e.preventDefault(); onGo("home"); }} className="font-bold text-xl">rScripts‑demo</a>
+          <span className="ml-3 text-gray-500">{scriptsCount} scripts</span>
+        </div>
+        <div className="flex-1">
+          <input
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search title / tags / description"
+            className="w-full border rounded px-3 py-2"
+          />
+        </div>
+        <nav className="flex items-center gap-2">
+          <button onClick={() => onGo("home")} className="px-3 py-2 rounded hover:bg-gray-50">Home</button>
+          <button onClick={() => onGo("upload")} className="px-3 py-2 rounded bg-blue-600 text-white">Upload</button>
+          <button onClick={() => onGo("admin")} className="px-3 py-2 rounded border">Admin</button>
+          {user.role === "admin" ? (
+            <span className="ml-2 px-3 py-1 rounded bg-green-100 text-green-800">Admin</span>
+          ) : (
+            <LoginButton onLogin={onLogin} />
+          )}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+function LoginButton({ onLogin }) {
+  const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState("");
+  const doLogin = () => {
+    if (pw === ADMIN_PASSWORD) {
+      onLogin({ role: "admin" });
+      setOpen(false);
+      alert("Logged in as admin (demo)");
+    } else {
+      alert("Wrong password for demo");
+    }
+  };
+  return (
+    <div>
+      <button onClick={() => setOpen((s) => !s)} className="px-3 py-2 rounded border">Login</button>
+      {open && (
+        <div className="absolute right-4 mt-2 bg-white border p-4 shadow rounded">
+          <div className="mb-2">Admin password (demo):</div>
+          <input value={pw} onChange={(e) => setPw(e.target.value)} className="border px-2 py-1" />
+          <div className="mt-2 flex gap-2">
+            <button onClick={doLogin} className="px-3 py-1 bg-blue-600 text-white rounded">Login</button>
+            <button onClick={() => { setOpen(false); setPw(""); }} className="px-3 py-1 rounded border">Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Home({ scripts, onOpen, onGo }) {
+  return (
+    <div>
+      <section className="mb-6">
+        <h2 className="text-2xl font-bold">Featured</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-3">
+          {scripts.slice(0, 6).map((s) => (
+            <ScriptCard key={s.slug} script={s} onOpen={onOpen} />
+          ))}
+        </div>
+      </section>
+      <section>
+        <h3 className="text-xl font-semibold mb-2">All scripts</h3>
+        <div className="space-y-3">
+          {scripts.map((s) => (
+            <div key={s.slug} className="bg-white p-3 rounded shadow flex items-center gap-4">
+              <img src={s.thumbnail || placeholderThumb()} alt="thumb" className="w-20 h-14 object-cover rounded" />
+              <div className="flex-1">
+                <a href={`#script:${s.slug}`} className="font-bold text-lg">{s.title}</a>
+                <div className="text-sm text-gray-600">{s.shortDesc}</div>
+                <div className="mt-2 text-xs text-gray-500">{s.tags.join(", ")}</div>
+              </div>
+              <div>
+                <button onClick={() => onOpen(s.slug)} className="px-3 py-1 bg-indigo-600 text-white rounded">View</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ScriptCard({ script, onOpen }) {
+  return (
+    <div className="bg-white p-3 rounded shadow">
+      <img src={script.thumbnail || placeholderThumb()} alt="thumb" className="w-full h-40 object-cover rounded" />
+      <h4 className="mt-2 font-semibold">{script.title}</h4>
+      <div className="text-sm text-gray-600">{script.shortDesc}</div>
+      <div className="mt-2 flex items-center justify-between">
+        <div className="text-xs text-gray-500">{script.tags.join(", ")}</div>
+        <button onClick={() => onOpen(script.slug)} className="px-3 py-1 bg-blue-600 text-white rounded">Open</button>
+      </div>
+    </div>
+  );
+}
+
+function ScriptPage({ slug, scripts, updateScripts }) {
+  const script = scripts.find((s) => s.slug === slug);
+  const [showUnlock, setShowUnlock] = useState(false);
+
+  useEffect(() => {
+    if (script) {
+      // increment views
+      const updated = scripts.map((x) => x.slug === script.slug ? { ...x, views: (x.views || 0) + 1 } : x);
+      updateScripts(updated);
+    }
+  }, [slug]);
+
+  if (!script) return <div className="p-6 bg-white rounded">Script not found</div>;
+
+  return (
+    <div className="bg-white p-6 rounded shadow">
+      <div className="flex gap-6">
+        <img src={script.thumbnail || placeholderThumb()} alt="thumb" className="w-64 h-40 object-cover rounded" />
+        <div className="flex-1">
+          <h2 className="text-2xl font-bold">{script.title}</h2>
+          <div className="text-sm text-gray-600">{script.tags.join(", ")}</div>
+          <p className="mt-3 text-gray-700">{script.fullDesc}</p>
+          <div className="mt-4">
+            <strong>Views:</strong> {script.views || 0} &nbsp; <strong>Downloads:</strong> {script.downloads || 0}
+          </div>
+          <div className="mt-4">
+            <button onClick={() => setShowUnlock(true)} className="px-4 py-2 bg-green-600 text-white rounded">Unlock / Download</button>
+          </div>
+        </div>
+      </div>
+
+      {showUnlock && (
+        <UnlockModal
+          script={script}
+          onClose={() => setShowUnlock(false)}
+          onUnlocked={() => {
+            // increment downloads count
+            const updated = scripts.map((x) => x.slug === script.slug ? { ...x, downloads: (x.downloads || 0) + 1 } : x);
+            updateScripts(updated);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function UnlockModal({ script, onClose, onUnlocked }) {
+  const [state, setState] = useState({ adImpressed: false, loading: false });
+
+  // Simulate AdSteera flow: In production, replace with real SDK calls and server-side verification.
+  const simulateAd = () => {
+    setState({ ...state, loading: true });
+    // simulate async ad impression / callback
+    setTimeout(() => {
+      setState({ adImpressed: true, loading: false });
+      // store ad impression analytics
+      const key = "rs_analytics";
+      const existing = JSON.parse(localStorage.getItem(key) || "[]");
+      existing.push({ type: "ad_impression", script: script.slug, ts: Date.now() });
+      localStorage.setItem(key, JSON.stringify(existing));
+    }, 1500);
+  };
+
+  const download = () => {
+    // In production: request a signed download link from server verifying the ad impression token
+    const link = script.fileUrl || "#";
+    if (!link || link === "#") {
+      alert("No file URL provided for this demo. In production this would be a signed CDN link.");
+      return;
+    }
+    // log analytics
+    const key = "rs_analytics";
+    const existing = JSON.parse(localStorage.getItem(key) || "[]");
+    existing.push({ type: "download", script: script.slug, ts: Date.now() });
+    localStorage.setItem(key, JSON.stringify(existing));
+
+    onUnlocked();
+    // trigger browser download behavior
+    const a = document.createElement("a");
+    a.href = link;
+    a.download = link.split("/").pop();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4">
+      <div className="bg-white rounded p-6 max-w-xl w-full">
+        <div className="flex justify-between items-start">
+          <h3 className="text-lg font-bold">Unlock — {script.title}</h3>
+          <button onClick={onClose} className="text-gray-500">✕</button>
+        </div>
+        <p className="mt-2 text-sm text-gray-600">To access the download, please view the ad below. This demo simulates an AdSteera impression.</p>
+
+        <div className="mt-4 border rounded p-4">
+          {/* Placeholder where the AdSteera ad unit would be inserted in production. */}
+          <div className="bg-gray-50 p-6 rounded text-center">
+            <div className="mb-3">[AdSteera zone placeholder]</div>
+            <div className="text-xs text-gray-500 mb-3">In production: render AdSteera ad here and verify impression via their SDK callback.</div>
+            {!state.adImpressed ? (
+              <div>
+                <button onClick={simulateAd} className="px-4 py-2 bg-amber-500 rounded">Simulate Ad Impression</button>
+                {state.loading && <div className="mt-2 text-sm text-gray-600">Loading ad...</div>}
+              </div>
+            ) : (
+              <div className="text-sm text-green-700">Ad impression recorded. Download is ready.</div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 flex justify-end gap-3">
+          <button onClick={onClose} className="px-3 py-1 rounded border">Close</button>
+          <button onClick={download} disabled={!state.adImpressed} className={`px-4 py-2 rounded text-white ${state.adImpressed ? "bg-green-600" : "bg-gray-400"}`}>Download</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function UploadPage({ isAdmin, onCreate }) {
+  const [title, setTitle] = useState("");
+  const [shortDesc, setShortDesc] = useState("");
+  const [fullDesc, setFullDesc] = useState("");
+  const [thumbnail, setThumbnail] = useState("");
+  const [fileUrl, setFileUrl] = useState("");
+  const [tagsInput, setTagsInput] = useState("");
+
+  const create = () => {
+    if (!isAdmin) return alert("Only admin can upload in this demo.");
+    if (!title || !fileUrl) return alert("Provide title and file URL (for demo).");
+    const slug = slugify(title) + "-" + Date.now().toString().slice(-4);
+    const obj = {
+      slug,
+      title,
+      shortDesc,
+      fullDesc,
+      thumbnail,
+      fileUrl,
+      tags: tagsInput.split(",").map((t) => t.trim()).filter(Boolean),
+      views: 0,
+      downloads: 0,
+      createdAt: Date.now(),
+    };
+    onCreate(obj);
+    // clear
+    setTitle(""); setShortDesc(""); setFullDesc(""); setThumbnail(""); setFileUrl(""); setTagsInput("");
+    alert("Script uploaded (demo). It appears on the home page.");
+  };
+
+  return (
+    <div className="bg-white p-6 rounded shadow max-w-3xl mx-auto">
+      <h3 className="text-xl font-bold mb-4">Upload script (admin only)</h3>
+      <div className="space-y-3">
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" className="w-full border px-3 py-2" />
+        <input value={shortDesc} onChange={(e) => setShortDesc(e.target.value)} placeholder="Short description" className="w-full border px-3 py-2" />
+        <textarea value={fullDesc} onChange={(e) => setFullDesc(e.target.value)} placeholder="Full description" className="w-full border px-3 py-2 h-32" />
+        <input value={thumbnail} onChange={(e) => setThumbnail(e.target.value)} placeholder="Thumbnail URL (optional)" className="w-full border px-3 py-2" />
+        <input value={fileUrl} onChange={(e) => setFileUrl(e.target.value)} placeholder="File URL (public link for demo)" className="w-full border px-3 py-2" />
+        <input value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} placeholder="tags,comma,separated" className="w-full border px-3 py-2" />
+        <div className="flex justify-end">
+          <button onClick={create} className="px-4 py-2 bg-blue-600 text-white rounded">Create</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminPanel({ isAdmin, onExport, onClear }) {
+  if (!isAdmin) return <div className="bg-white p-6 rounded shadow">Access denied. Login as admin to view panel.</div>;
+  return (
+    <div className="bg-white p-6 rounded shadow">
+      <h3 className="text-xl font-bold mb-4">Admin panel (demo)</h3>
+      <div className="flex gap-3">
+        <button onClick={onExport} className="px-3 py-2 bg-indigo-600 text-white rounded">Export scripts JSON</button>
+        <button onClick={onClear} className="px-3 py-2 bg-red-600 text-white rounded">Clear demo scripts</button>
+      </div>
+      <div className="mt-4 text-sm text-gray-600">Note: This panel is a simple demo. Replace with server-backed admin UI and secure auth in production.</div>
+    </div>
+  );
+}
+
+// ----- Helpers & sample data -----
+
+function slugify(s) {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
+function placeholderThumb() {
+  return "https://picsum.photos/seed/rs/600/400";
+}
+
+function sampleScripts() {
+  return [
+    {
+      slug: "auto-clicker-basic",
+      title: "Auto Clicker — Mid-Advanced",
+      shortDesc: "Simple auto-clicker script for automation tasks.",
+      fullDesc: "This is a mid-advanced auto clicker script that supports configurable intervals, delays, and safe hotkeys. Use responsibly.",
+      thumbnail: "https://picsum.photos/seed/script1/600/400",
+      fileUrl: "https://example-files.online-convert.com/document/txt/example.txt",
+      tags: ["automation", "clicker", "windows"],
+      views: 12,
+      downloads: 3,
+      createdAt: Date.now() - 1000 * 60 * 60 * 24,
+    },
+    {
+      slug: "discord-spam-tool",
+      title: "Discord Helper — Mid-Advanced",
+      shortDesc: "Tools to manage messages, roles and automate safe tasks.",
+      fullDesc: "A utility script to help with moderation and bulk actions. NOT for spam. Use ethically and follow platform rules.",
+      thumbnail: "https://picsum.photos/seed/script2/600/400",
+      fileUrl: "https://example-files.online-convert.com/document/txt/example.txt",
+      tags: ["discord", "moderation"],
+      views: 8,
+      downloads: 1,
+      createdAt: Date.now() - 1000 * 60 * 60 * 48,
+    },
+  ];
+}
+
+export default App;
